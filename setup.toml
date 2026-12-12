@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "knxmap"
+version = "0.11.0"
+description = "KNXnet/IP network and bus mapper (Python 3 modernized fork)"
+readme = "README.md"
+requires-python = ">=3.8"
+license = { text = "GPL-3.0-only" }
+authors = [
+  { name = "takeshix" },        # original author
+  { name = "DanielJMatt0" },    # fork
+]
+
+[project.optional-dependencies]
+usb = ["hidapi"]
+
+[project.scripts]
+knxmap = "knxmap.main:main"
+
+[project.urls]
+Homepage = "https://github.com/DanielJMatt0/knxmap"
+Original = "https://github.com/takeshixx/knxmap"
+
+[tool.setuptools]
+packages = ["knxmap", "knxmap.bus", "knxmap.usb", "knxmap.data", "knxmap.messages"]
