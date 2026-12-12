@@ -26,3 +26,6 @@ Original = "https://github.com/takeshixx/knxmap"
 
 [tool.setuptools]
 packages = ["knxmap", "knxmap.bus", "knxmap.usb", "knxmap.data", "knxmap.messages"]
+
+[tool.setuptools.package-data]
+"knxmap.data" = ["*.json"]

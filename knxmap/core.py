@@ -113,115 +113,121 @@ class KnxMap(object):
         loop = asyncio.get_running_loop()
         try:
             while True:
-                target = self.q.get_nowait()
-                LOGGER.debug('Scanning {}'.format(target))
-                response = None
-                for _try in range(self.desc_retries):
-                    LOGGER.debug('Sending {}. KnxDescriptionRequest to {}'.format(_try, target))
-                    future = loop.create_future()
-                    await loop.create_datagram_endpoint(
-                        functools.partial(KnxGatewayDescription, future,
-                                          timeout=self.desc_timeout, nat_mode=self.nat_mode),
-                        remote_addr=target)
-                    response = await future
-                    if response:
-                        break
-
-                if response and isinstance(response, KnxDescriptionResponse):
-                    target_report = KnxTargetReport(
-                        host=target[0],
-                        port=target[1],
-                        mac_address=response.dib_dev_info.get('knx_mac_address'),
-                        knx_address=response.dib_dev_info.get('knx_address'),
-                        device_serial=response.dib_dev_info.get('knx_device_serial'),
-                        friendly_name=response.dib_dev_info.get('device_friendly_name'),
-                        device_status=response.dib_dev_info.get('device_status'),
-                        knx_medium=response.dib_dev_info.get('knx_medium'),
-                        project_install_identifier=response.dib_dev_info.get('project_install_identifier'),
-                        supported_services=[
-                            KNX_SERVICES[k] for k, v in
-                            response.dib_supp_sv_families.get('families').items()],
-                        bus_devices=[])
-
-                    # TODO: should we check if the device announces support? (support is mandatory)
-                    if self.configuration_reads:
-                        # Try to create a DEVICE_MGMT_CONNECTION connection
+                try:
+                    target = self.q.get_nowait()
+                    LOGGER.debug('Scanning {}'.format(target))
+                    response = None
+                    for _try in range(self.desc_retries):
+                        LOGGER.debug('Sending {}. KnxDescriptionRequest to {}'.format(_try, target))
                         future = loop.create_future()
-                        transport, bus_protocol = await loop.create_datagram_endpoint(
-                            functools.partial(
-                                KnxTunnelConnection,
-                                future,
-                                connection_type=_CONNECTION_TYPES.get('DEVICE_MGMT_CONNECTION'),
-                                ndp_defer_time=self.bus_timeout,
-                                knx_source=self.knx_source,
-                                nat_mode=self.nat_mode),
+                        await loop.create_datagram_endpoint(
+                            functools.partial(KnxGatewayDescription, future,
+                                            timeout=self.desc_timeout, nat_mode=self.nat_mode),
                             remote_addr=target)
-                        self.bus_protocols.append(bus_protocol)
-                        # Make sure the tunnel has been established
-                        connected = await future
-                        if connected:
-                            configuration = collections.OrderedDict()
-                            # Read additional individual addresses
-                            count = await bus_protocol.configuration_request(
-                                        target,
-                                        object_type=11,
-                                        start_index=0,
-                                        property=OBJECTS.get(11).get('PID_ADDITIONAL_INDIVIDUAL_ADDRESSES'))
-                            if count and count.data:
-                                count = int.from_bytes(count.data, 'big')
-                                conf_response = await bus_protocol.configuration_request(
-                                        target,
-                                        object_type=11,
-                                        num_elements=count,
-                                        property=OBJECTS.get(11).get('PID_ADDITIONAL_INDIVIDUAL_ADDRESSES'))
-                                if conf_response and conf_response.data:
-                                    data = conf_response.data
-                                    target_report.additional_individual_addresses = []
-                                    for addr in [data[i:i+2] for i in range(0, len(data), 2)]:
-                                        target_report.additional_individual_addresses.append(
-                                            knxmap.utils.parse_knx_address(int.from_bytes(addr, 'big')))
+                        response = await future
+                        if response:
+                            break
 
-                            # Read manufacurer ID
-                            count = await bus_protocol.configuration_request(
-                                        target,
-                                        object_type=0,
-                                        start_index=0,
-                                        property=OBJECTS.get(0).get('PID_MANUFACTURER_ID'))
-                            if count and count.data:
-                                count = int.from_bytes(count.data, 'big')
-                                conf_response = await bus_protocol.configuration_request(
-                                        target,
-                                        object_type=0,
-                                        num_elements=count,
-                                        property=OBJECTS.get(0).get('PID_MANUFACTURER_ID'))
-                                if conf_response and conf_response.data:
-                                    target_report.manufacturer = knxmap.utils.get_manufacturer_by_id(
-                                        int.from_bytes(conf_response.data, 'big'))
+                    if response and isinstance(response, KnxDescriptionResponse):
+                        target_report = KnxTargetReport(
+                            host=target[0],
+                            port=target[1],
+                            mac_address=response.dib_dev_info.get('knx_mac_address'),
+                            knx_address=response.dib_dev_info.get('knx_address'),
+                            device_serial=response.dib_dev_info.get('knx_device_serial'),
+                            friendly_name=response.dib_dev_info.get('device_friendly_name'),
+                            device_status=response.dib_dev_info.get('device_status'),
+                            knx_medium=response.dib_dev_info.get('knx_medium'),
+                            project_install_identifier=response.dib_dev_info.get('project_install_identifier'),
+                            supported_services=[
+                                KNX_SERVICES[k] for k, v in
+                                response.dib_supp_sv_families.get('families').items()],
+                            bus_devices=[])
 
-                            # TODO: do more precise checks what to extract and add it to the target report
-                            # for k, v in OBJECTS.get(11).items():
-                            #     count = yield from bus_protocol.configuration_request(target,
-                            #                                                           object_type=11,
-                            #                                                           start_index=0,
-                            #                                                           property=v)
-                            #     if count and count.data:
-                            #         count = int.from_bytes(count.data, 'big')
-                            #     else:
-                            #         continue
-                            #     conf_response = yield from bus_protocol.configuration_request(target,
-                            #                                                                   object_type=11,
-                            #                                                                   num_elements=count,
-                            #                                                                   property=v)
-                            #     if conf_response and conf_response.data:
-                            #
-                            #         print(k + ':')
-                            #         print(conf_response.data)
+                        # TODO: should we check if the device announces support? (support is mandatory)
+                        if self.configuration_reads:
+                            # Try to create a DEVICE_MGMT_CONNECTION connection
+                            future = loop.create_future()
+                            transport, bus_protocol = await loop.create_datagram_endpoint(
+                                functools.partial(
+                                    KnxTunnelConnection,
+                                    future,
+                                    connection_type=_CONNECTION_TYPES.get('DEVICE_MGMT_CONNECTION'),
+                                    ndp_defer_time=self.bus_timeout,
+                                    knx_source=self.knx_source,
+                                    nat_mode=self.nat_mode),
+                                remote_addr=target)
+                            self.bus_protocols.append(bus_protocol)
+                            # Make sure the tunnel has been established
+                            connected = await future
+                            if connected:
+                                configuration = collections.OrderedDict()
+                                # Read additional individual addresses
+                                count = await bus_protocol.configuration_request(
+                                            target,
+                                            object_type=11,
+                                            start_index=0,
+                                            property=OBJECTS.get(11).get('PID_ADDITIONAL_INDIVIDUAL_ADDRESSES'))
+                                if count and count.data:
+                                    count = int.from_bytes(count.data, 'big')
+                                    conf_response = await bus_protocol.configuration_request(
+                                            target,
+                                            object_type=11,
+                                            num_elements=count,
+                                            property=OBJECTS.get(11).get('PID_ADDITIONAL_INDIVIDUAL_ADDRESSES'))
+                                    if conf_response and conf_response.data:
+                                        data = conf_response.data
+                                        target_report.additional_individual_addresses = []
+                                        for addr in [data[i:i+2] for i in range(0, len(data), 2)]:
+                                            target_report.additional_individual_addresses.append(
+                                                knxmap.utils.parse_knx_address(int.from_bytes(addr, 'big')))
 
-                            bus_protocol.knx_tunnel_disconnect()
+                                # Read manufacurer ID
+                                count = await bus_protocol.configuration_request(
+                                            target,
+                                            object_type=0,
+                                            start_index=0,
+                                            property=OBJECTS.get(0).get('PID_MANUFACTURER_ID'))
+                                if count and count.data:
+                                    count = int.from_bytes(count.data, 'big')
+                                    conf_response = await bus_protocol.configuration_request(
+                                            target,
+                                            object_type=0,
+                                            num_elements=count,
+                                            property=OBJECTS.get(0).get('PID_MANUFACTURER_ID'))
+                                    if conf_response and conf_response.data:
+                                        target_report.manufacturer = knxmap.utils.get_manufacturer_by_id(
+                                            int.from_bytes(conf_response.data, 'big'))
 
-                    # TODO: at the end, add alive gateways to this list
-                    self.knx_gateways.append(target_report)
-                self.q.task_done()
+                                # TODO: do more precise checks what to extract and add it to the target report
+                                # for k, v in OBJECTS.get(11).items():
+                                #     count = yield from bus_protocol.configuration_request(target,
+                                #                                                           object_type=11,
+                                #                                                           start_index=0,
+                                #                                                           property=v)
+                                #     if count and count.data:
+                                #         count = int.from_bytes(count.data, 'big')
+                                #     else:
+                                #         continue
+                                #     conf_response = yield from bus_protocol.configuration_request(target,
+                                #                                                                   object_type=11,
+                                #                                                                   num_elements=count,
+                                #                                                                   property=v)
+                                #     if conf_response and conf_response.data:
+                                #
+                                #         print(k + ':')
+                                #         print(conf_response.data)
+
+                                bus_protocol.knx_tunnel_disconnect()
+
+                        # TODO: at the end, add alive gateways to this list
+                        self.knx_gateways.append(target_report)
+                except Exception:
+                    LOGGER.exception('Error while scanning {}'.format(target))
+                    if bus_protocol is not None and bus_protocol.tunnel_established:
+                        bus_protocol.knx_tunnel_disconnect()     
+                finally:
+                    self.q.task_done()
         except (asyncio.CancelledError, asyncio.QueueEmpty):
             pass
 
