@@ -14,7 +14,7 @@ def simple_hexdump(data):
     hex = ''
     for i in [data[i:i + 16] for i in range(0, len(data), 16)]:
         for j in [i[j:j + 2] for j in range(0, len(i), 2)]:
-            hex += '0x%s ' % j.decode().upper()
+            hex += f"0x{j.decode().upper()} "
         hex += '\n'
     return hex
 

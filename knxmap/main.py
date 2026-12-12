@@ -4,23 +4,10 @@ import os
 import argparse
 import logging
 import functools
+import asyncio
 
 from knxmap import KnxMap, Targets, KnxTargets
 from knxmap.misc import setup_logger
-
-# asyncio requires at least Python 3.4
-if sys.version_info.major < 3 or \
-        (sys.version_info.major > 2 and
-         sys.version_info.minor < 4):
-    print('At least Python version 3.4 is required to run this script!')
-    sys.exit(1)
-try:
-    # Python 3.4 ships with asyncio in the standard libraries. Users of Python 3.3
-    # need to install it, e.g.: pip install asyncio
-    import asyncio
-except ImportError:
-    print('Please install the asyncio module!')
-    sys.exit(1)
 
 
 LOGGER = logging.getLogger(__name__)
@@ -181,7 +168,6 @@ pmonitor.add_argument(
 def main():
     args = ARGS.parse_args()
     setup_logger(args.level)
-    loop = asyncio.get_event_loop()
 
     if hasattr(args, 'targets'):
         targets = Targets(args.targets, args.port)
@@ -195,67 +181,74 @@ def main():
                         max_connections=args.connections,
                         medium=args.medium,
                         nat_mode=args.nat_mode)
-    try:
-        if args.cmd == 'search':
-            if not args.iface:
-                LOGGER.error('--search option requires -i/--interface argument')
-                sys.exit(1)
-            if os.geteuid() != 0:
-                LOGGER.error('-i/--interface option requires superuser privileges')
-                sys.exit(1)
-            loop.run_until_complete(knxmap.search(
-                search_timeout=args.search_timeout,
-                iface=args.iface,
-                multicast_addr=args.multicast_addr,
-                port=args.port))
-        elif args.cmd == 'apci':
-            loop.run_until_complete(knxmap.apci(
-                target=args.device,
-                desc_timeout=args.timeout,
-                desc_retries=args.retries,
-                iface=args.iface,
-                args=args))
-        elif args.cmd == 'write':
-            loop.run_until_complete(knxmap.group_writer(
-                target=args.group_write_address,
-                value=args.group_write_value,
-                routing=args.routing,
-                desc_timeout=args.timeout,
-                desc_retries=args.retries,
-                iface=args.iface))
-        elif args.cmd == 'monitor':
-            loop.run_until_complete(knxmap.monitor(
-                group_monitor_mode=args.group_monitor_mode))
-        elif args.cmd == 'brute':
-            bus_target = KnxTargets(args.bus_target)
-            loop.run_until_complete(knxmap.brute(
-                bus_target=bus_target.targets,
-                full_key_space=args.full_key_space))
-        elif args.cmd == 'scan':
-            LOGGER.info('Scanning {} target(s)'.format(len(targets.targets)))
-            bus_targets = KnxTargets(args.bus_targets)
-            loop.run_until_complete(knxmap.scan(
-                desc_timeout=args.timeout,
-                desc_retries=args.retries,
-                bus_timeout=args.bus_timeout,
-                bus_targets=bus_targets.targets,
-                bus_info=args.bus_info,
-                knx_source=args.knx_source,
-                auth_key=args.auth_key,
-                ignore_auth=args.ignore_auth,
-                configuration_reads=args.configuration_reads))
-    except KeyboardInterrupt:
-        for t in asyncio.Task.all_tasks():
-            t.cancel()
-        loop.run_forever()
 
-        if knxmap.bus_protocols:
-            # Make sure to send a DISCONNECT_REQUEST
-            # when the bus monitor will be closed.
-            for p in knxmap.bus_protocols:
-                p.knx_tunnel_disconnect()
-    finally:
-        loop.close()
+    async def run_logic():
+        try:
+            if args.cmd == 'search':
+                if not args.iface:
+                    LOGGER.error('--search option requires -i/--interface argument')
+                    sys.exit(1)
+                # Secure Control for Root Privileges (Windows-Compatible)
+                if hasattr(os, 'geteuid') and os.geteuid() != 0:
+                    LOGGER.error('-i/--interface option requires superuser privileges')
+                    sys.exit(1)
+                await knxmap.search(
+                    search_timeout=args.search_timeout,
+                    iface=args.iface,
+                    multicast_addr=args.multicast_addr,
+                    port=args.port)
+            elif args.cmd == 'apci':
+                await knxmap.apci(
+                    target=args.device,
+                    desc_timeout=args.timeout,
+                    desc_retries=args.retries,
+                    iface=args.iface,
+                    args=args)
+            elif args.cmd == 'write':
+                await knxmap.group_writer(
+                    target=args.group_write_address,
+                    value=args.group_write_value,
+                    routing=args.routing,
+                    desc_timeout=args.timeout,
+                    desc_retries=args.retries,
+                    iface=args.iface)
+            elif args.cmd == 'monitor':
+                await knxmap.monitor(
+                    group_monitor_mode=args.group_monitor_mode)
+            elif args.cmd == 'brute':
+                bus_target = KnxTargets(args.bus_target)
+                await knxmap.brute(
+                    bus_target=bus_target.targets,
+                    full_key_space=args.full_key_space)
+            elif args.cmd == 'scan':
+                LOGGER.info('Scanning {} target(s)'.format(len(targets.targets)))
+                bus_targets = KnxTargets(args.bus_targets).targets if args.bus_targets else None
+                await knxmap.scan(
+                    desc_timeout=args.timeout,
+                    desc_retries=args.retries,
+                    bus_timeout=args.bus_timeout,
+                    bus_targets=bus_targets,
+                    bus_info=args.bus_info,
+                    knx_source=args.knx_source,
+                    auth_key=args.auth_key,
+                    ignore_auth=args.ignore_auth,
+                    configuration_reads=args.configuration_reads)
+        finally:
+            # Safe Closure of Tunnels Within the Active Event Loop
+            if knxmap.bus_protocols:
+                # Make sure to send a DISCONNECT_REQUEST
+                # when the bus monitor will be closed.
+                for p in knxmap.bus_protocols:
+                    try:
+                        if p.transport and not p.transport.is_closing():
+                            p.knx_tunnel_disconnect()
+                    except (RuntimeError, AttributeError, OSError):
+                        pass
+
+    try:
+        asyncio.run(run_logic())
+    except KeyboardInterrupt:
+        LOGGER.info('Interrupted by user')
 
 
 if __name__ == '__main__':

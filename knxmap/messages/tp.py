@@ -368,10 +368,12 @@ class ExtendedDataRequest(object):
             apci |= ((tpci >> 6) & 1) << 14
             apci |= ((tpci >> 7) & 1) << 15
             data_request.extend(struct.pack('!H', apci))
+            if self.data:
+                data_request.extend(self.data)
         else:
-            data_request.extend(struct.pack('<H', tpci))
-        if self.data:
-            data_request.extend(self.data)
+            data_request.extend(struct.pack('!B', tpci))
+            if self.data and data_len > 0:
+                data_request.extend(self.data)
         # TODO: do we need this checksum?
         #data_request.extend(struct.pack('!B', self.checksum(data_request)))
         return data_request

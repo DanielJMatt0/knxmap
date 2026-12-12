@@ -17,9 +17,9 @@ class KnxGatewaySearch(asyncio.DatagramProtocol):
     """A protocol implementation for searching KNXnet/IP gateways via
     multicast messages. The protocol will hold a set responses with
     all the KNXnet/IP gateway responses."""
-    def __init__(self, loop=None, multicast_addr=KNX_CONSTANTS.get('MULTICAST_ADDR'),
+    
+    def __init__(self, multicast_addr=KNX_CONSTANTS.get('MULTICAST_ADDR'),
                  port=KNX_CONSTANTS.get('DEFAULT_PORT')):
-        self.loop = loop or asyncio.get_event_loop()
         self.multicast_addr = multicast_addr
         self.port = port
         self.transport = None
@@ -56,9 +56,9 @@ class KnxGatewaySearch(asyncio.DatagramProtocol):
 
 class KnxGatewayDescription(asyncio.DatagramProtocol):
     """Protocol implementation for KNXnet/IP description requests."""
-    def __init__(self, future, loop=None, timeout=2, nat_mode=False):
+    
+    def __init__(self, future, timeout=2, nat_mode=False):
         self.future = future
-        self.loop = loop or asyncio.get_event_loop()
         self.transport = None
         self.peername = None
         self.sockname = None
@@ -70,7 +70,10 @@ class KnxGatewayDescription(asyncio.DatagramProtocol):
         self.transport = transport
         self.peername = self.transport.get_extra_info('peername')
         self.sockname = self.transport.get_extra_info('sockname')
-        self.wait = self.loop.call_later(self.timeout, self.connection_timeout)
+        
+        loop = asyncio.get_running_loop()
+        self.wait = loop.call_later(self.timeout, self.connection_timeout)
+        
         if self.nat_mode:
             packet = KnxDescriptionRequest(sockname=('0.0.0.0', 0))
         else:
@@ -80,7 +83,8 @@ class KnxGatewayDescription(asyncio.DatagramProtocol):
 
     def connection_timeout(self):
         self.transport.close()
-        self.future.set_result(False)
+        if not self.future.done():
+            self.future.set_result(False)
 
     def datagram_received(self, data, addr):
         self.wait.cancel()
@@ -89,7 +93,9 @@ class KnxGatewayDescription(asyncio.DatagramProtocol):
         if knx_message:
             knx_message.set_peer(addr)
             LOGGER.trace_incoming(knx_message)
-            if isinstance(knx_message, KnxDescriptionResponse):
-                self.future.set_result(knx_message)
-            else:
-                self.future.set_result(False)
+            
+            if not self.future.done():
+                if isinstance(knx_message, KnxDescriptionResponse):
+                    self.future.set_result(knx_message)
+                else:
+                    self.future.set_result(False)

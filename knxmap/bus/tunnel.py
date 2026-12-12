@@ -5,10 +5,10 @@ import struct
 import knxmap.utils
 from knxmap.data.constants import *
 from knxmap.exceptions import *
-from knxmap.messages import parse_message, KnxMessage, KnxConnectRequest, KnxConnectResponse, \
-                            KnxDisconnectRequest, KnxDisconnectResponse, KnxDeviceConfigurationRequest, \
-                            KnxDeviceConfigurationAck, KnxTunnellingRequest, KnxTunnellingAck, \
-                            KnxConnectionStateRequest, KnxConnectionStateResponse
+from knxmap.messages import (parse_message, KnxMessage, KnxConnectRequest, KnxConnectResponse,
+                            KnxDisconnectRequest, KnxDisconnectResponse, KnxDeviceConfigurationRequest,
+                            KnxDeviceConfigurationAck, KnxTunnellingRequest, KnxTunnellingAck,
+                            KnxConnectionStateRequest, KnxConnectionStateResponse)
 
 LOGGER = logging.getLogger(__name__)
 
@@ -18,13 +18,12 @@ class KnxTunnelConnection(asyncio.DatagramProtocol):
     connection is always used if the bus destination is a physical KNX address."""
 
     def __init__(self, future, connection_type=0x04, layer_type='TUNNEL_LINKLAYER',
-                 ndp_defer_time=2, knx_source=None, tunnel_timeout=4, loop=None,
+                 ndp_defer_time=2, knx_source=None, tunnel_timeout=4,
                  nat_mode=False):
         self.future = future
         self.connection_type = connection_type
         self.layer_type = layer_type
         self.target_futures = {}
-        self.loop = loop or asyncio.get_event_loop()
         self.transport = None
         self.peername = None
         self.sockname = None
@@ -58,10 +57,10 @@ class KnxTunnelConnection(asyncio.DatagramProtocol):
         LOGGER.trace_outgoing(connect_request)
         self.transport.sendto(connect_request.get_message())
         # Schedule CONNECTIONSTATE_REQUEST to keep the connection alive
-        self.loop.call_later(50, self.knx_keep_alive)
-        self.loop.call_later(1, self.poll_response_queue)
-        self.wait = self.loop.call_later(self.tunnel_timeout,
-                                         self.connection_timeout)
+        loop = asyncio.get_running_loop()
+        loop.call_later(50, self.knx_keep_alive)
+        loop.call_later(1, self.poll_response_queue)
+        self.wait = loop.call_later(self.tunnel_timeout, self.connection_timeout)
 
     def connection_timeout(self):
         LOGGER.debug('Tunnel connection timed out')
@@ -86,15 +85,15 @@ class KnxTunnelConnection(asyncio.DatagramProtocol):
             self.future.set_result(None)
 
     def reset_connection_timeout(self):
-        self.wait.cancel()
-        self.wait = self.loop.call_later(self.tunnel_timeout,
-                                         self.connection_timeout)
+        loop = asyncio.get_running_loop()
+        if self.wait:
+            self.wait.cancel()
+        self.wait = loop.call_later(self.tunnel_timeout, self.connection_timeout)
 
     def poll_response_queue(self):
-        """Check if there if there is a KNX message for a
-        target that arrived out-of-band."""
+        """Check if there is a KNX message for a target that arrived out-of-band."""
         if self.response_queue:
-            for response in self.response_queue:
+            for response in list(self.response_queue):
                 if isinstance(response, bool):
                     self.response_queue.remove(response)
                     continue
@@ -115,7 +114,8 @@ class KnxTunnelConnection(asyncio.DatagramProtocol):
                         self.target_futures[src_addr].set_result(response)
                     del self.target_futures[src_addr]
         # Reschedule polling
-        self.loop.call_later(2, self.poll_response_queue)
+        loop = asyncio.get_running_loop()
+        loop.call_later(2, self.poll_response_queue)
 
     def process_target(self, target, value, knx_msg=None):
         """When a L_Data.con NDP request request arrives after
@@ -182,7 +182,8 @@ class KnxTunnelConnection(asyncio.DatagramProtocol):
                 #self.future.set_result(None)
         elif isinstance(knx_msg, KnxConnectionStateResponse):
             # After receiving a CONNECTIONSTATE_RESPONSE schedule the next one
-            self.loop.call_later(50, self.knx_keep_alive)
+            loop = asyncio.get_running_loop()
+            loop.call_later(50, self.knx_keep_alive)
         elif isinstance(knx_msg, KnxDisconnectRequest):
             disconnect_response = KnxDisconnectResponse(
                 communication_channel=self.communication_channel)
@@ -219,7 +220,7 @@ class KnxTunnelConnection(asyncio.DatagramProtocol):
             # TODO: is there anything to do with an ACK?
             pass
         else:
-            LOGGER.error('Unknown Configuration Servuce message: {}'.format(
+            LOGGER.error('Unknown Configuration Service message: {}'.format(
                 knx_msg.header.get('service_type')))
 
     def handle_tunnel_services(self, knx_msg):
@@ -260,11 +261,12 @@ class KnxTunnelConnection(asyncio.DatagramProtocol):
                     # check if L_Data.ind arrives.
                     if cemi_apci_type in [CEMI_APCI_TYPES.get('A_DeviceDescriptor_Read'),
                                           CEMI_APCI_TYPES.get('A_PropertyValue_Read')]:
-                        self.loop.call_later(self.ndp_defer_time,
-                                             self.process_target,
-                                             knx_dst,
-                                             False,
-                                             knx_msg)
+                        loop = asyncio.get_running_loop()
+                        loop.call_later(self.ndp_defer_time,
+                                        self.process_target,
+                                        knx_dst,
+                                        False,
+                                        knx_msg)
                     elif cemi_apci_type in [CEMI_APCI_TYPES.get('A_Restart'),
                                             CEMI_APCI_TYPES.get('A_Memory_Write')]:
                         self.process_target(knx_dst, True, knx_msg)
@@ -360,7 +362,8 @@ class KnxTunnelConnection(asyncio.DatagramProtocol):
         Note: the sequence counter field is only 1 byte. After incrementing the counter
         to 255, it seems to be OK to just start over from 0. At least this applies
         to the tested devices."""
-        f = asyncio.Future()
+        loop = asyncio.get_running_loop()
+        f = loop.create_future()
         if target:
             self.target_futures[target] = f
         self.transport.sendto(data)
@@ -443,13 +446,12 @@ class KnxTunnelConnection(asyncio.DatagramProtocol):
         LOGGER.trace_outgoing(tunnel_request)
         self.transport.sendto(tunnel_request.get_message())
 
-    @asyncio.coroutine
-    def get_device_type(self, target):
+    async def get_device_type(self, target):
         """A helper function that just returns the device type
         returned by A_DeviceDescriptor_Read as an integer. This
         can be used e.g. to determine whether a type requires
         authorization (System 2/System7) or not (System 1)."""
-        descriptor = yield from self.apci_device_descriptor_read(target)
+        descriptor = await self.apci_device_descriptor_read(target)
         if not descriptor:
             return False
         try:
@@ -459,14 +461,13 @@ class KnxTunnelConnection(asyncio.DatagramProtocol):
         _, desc_type, _ = KnxMessage.parse_device_descriptor(dev_desc)
         return desc_type
 
-    @asyncio.coroutine
-    def apci_device_descriptor_read(self, target):
+    async def apci_device_descriptor_read(self, target):
         tunnel_request = self.make_tunnel_request(target)
         tunnel_request.apci_device_descriptor_read(
             sequence=self.tpci_seq_counts.get(target))
         LOGGER.trace_outgoing(tunnel_request)
-        value = yield from self.send_data(tunnel_request.get_message(), target)
-        yield from self.tpci_send_ncd(target)
+        value = await self.send_data(tunnel_request.get_message(), target)
+        await self.tpci_send_ncd(target)
         if isinstance(value, KnxTunnellingRequest):
             cemi = value.cemi
             if cemi.apci.apci_type == CEMI_APCI_TYPES.get('A_DeviceDescriptor_Response') and \
@@ -475,9 +476,8 @@ class KnxTunnelConnection(asyncio.DatagramProtocol):
         else:
             return False
 
-    @asyncio.coroutine
-    def apci_property_value_read(self, target, object_index=0, property_id=0x0f,
-                                 num_elements=1, start_index=1):
+    async def apci_property_value_read(self, target, object_index=0, property_id=0x0f,
+                               num_elements=1, start_index=1):
         tunnel_request = self.make_tunnel_request(target)
         tunnel_request.apci_property_value_read(
             sequence=self.tpci_seq_counts.get(target),
@@ -486,16 +486,15 @@ class KnxTunnelConnection(asyncio.DatagramProtocol):
             num_elements=num_elements,
             start_index=start_index)
         LOGGER.trace_outgoing(tunnel_request)
-        value = yield from self.send_data(tunnel_request.get_message(), target)
-        yield from self.tpci_send_ncd(target)
+        value = await self.send_data(tunnel_request.get_message(), target)
+        await self.tpci_send_ncd(target)
         if isinstance(value, KnxTunnellingRequest) and \
                 value.cemi.data:
             return value.cemi.data[4:]
         else:
             return False
 
-    @asyncio.coroutine
-    def apci_property_description_read(self, target, object_index=0, property_id=0x0f,
+    async def apci_property_description_read(self, target, object_index=0, property_id=0x0f,
                                        num_elements=1, start_index=1):
         tunnel_request = self.make_tunnel_request(target)
         tunnel_request.apci_property_description_read(
@@ -505,31 +504,28 @@ class KnxTunnelConnection(asyncio.DatagramProtocol):
             num_elements=num_elements,
             start_index=start_index)
         LOGGER.trace_outgoing(tunnel_request)
-        value = yield from self.send_data(tunnel_request.get_message(), target)
-        yield from self.tpci_send_ncd(target)
-        if isinstance(value, KnxTunnellingRequest) and \
-                value.cemi.data:
+        value = await self.send_data(tunnel_request.get_message(), target)
+        await self.tpci_send_ncd(target)
+        if isinstance(value, KnxTunnellingRequest) and value.cemi.data:
             return value.cemi.data[4:]
         else:
             return False
 
-    @asyncio.coroutine
-    def apci_memory_read(self, target, memory_address=0x0060, read_count=1):
+    async def apci_memory_read(self, target, memory_address=0x0060, read_count=1):
         tunnel_request = self.make_tunnel_request(target)
         tunnel_request.apci_memory_read(
             sequence=self.tpci_seq_counts.get(target),
             memory_address=memory_address,
             read_count=read_count)
         LOGGER.trace_outgoing(tunnel_request)
-        knx_msg = yield from self.send_data(tunnel_request.get_message(), target)
+        knx_msg = await self.send_data(tunnel_request.get_message(), target)
         # TODO: if that works, it should be implemented for all APCI functions!
         if not isinstance(knx_msg, KnxTunnellingRequest) or \
                 knx_msg.cemi.apci.apci_type == CEMI_APCI_TYPES.get('A_Memory_Response') or \
                 int.from_bytes(knx_msg.cemi.data[:2], 'big') == memory_address:
-            # Put the response back in the queue
             if not isinstance(knx_msg, bool):
                 self.response_queue.append(knx_msg)
-            yield from asyncio.sleep(.3)
+            await asyncio.sleep(.3)
             knx_msg = None
             for response in self.response_queue:
                 if isinstance(response, KnxTunnellingRequest) and \
@@ -540,14 +536,13 @@ class KnxTunnelConnection(asyncio.DatagramProtocol):
                     self.response_queue.remove(response)
             if not knx_msg:
                 LOGGER.debug('No proper response received')
-        yield from self.tpci_send_ncd(target)
+        await self.tpci_send_ncd(target)
         if knx_msg and knx_msg.cemi.data:
             return knx_msg.cemi.data[2:]
         else:
             return False
 
-    @asyncio.coroutine
-    def apci_memory_write(self, target, memory_address=0x0060, write_count=1,
+    async def apci_memory_write(self, target, memory_address=0x0060, write_count=1,
                           data=b'\x00'):
         tunnel_request = self.make_tunnel_request(target)
         tunnel_request.apci_memory_write(
@@ -556,32 +551,28 @@ class KnxTunnelConnection(asyncio.DatagramProtocol):
             write_count=write_count,
             data=data)
         LOGGER.trace_outgoing(tunnel_request)
-        value = yield from self.send_data(tunnel_request.get_message(), target)
-        yield from self.tpci_send_ncd(target)
-        if isinstance(value, KnxTunnellingRequest) and \
-                value.cemi.data:
+        value = await self.send_data(tunnel_request.get_message(), target)
+        await self.tpci_send_ncd(target)
+        if isinstance(value, KnxTunnellingRequest) and value.cemi.data:
             return value.cemi.data[2:]
         else:
             return False
 
-    @asyncio.coroutine
-    def apci_key_write(self, target, level, key):
+    async def apci_key_write(self, target, level, key):
         tunnel_request = self.make_tunnel_request(target)
         tunnel_request.apci_key_write(
             sequence=self.tpci_seq_counts.get(target),
             level=level,
             key=key)
         LOGGER.trace_outgoing(tunnel_request)
-        value = yield from self.send_data(tunnel_request.get_message(), target)
-        yield from self.tpci_send_ncd(target)
-        if isinstance(value, KnxTunnellingRequest) and \
-                value.cemi.data:
+        value = await self.send_data(tunnel_request.get_message(), target)
+        await self.tpci_send_ncd(target)
+        if isinstance(value, KnxTunnellingRequest) and value.cemi.data:
             return value.cemi.data[2:]
         else:
             return False
 
-    @asyncio.coroutine
-    def apci_authenticate(self, target, key=0xffffffff):
+    async def apci_authenticate(self, target, key=0xffffffff):
         """Send an A_Authorize_Request to target with the
         supplied key. Returns the access level as an int
         or False if an error occurred."""
@@ -590,60 +581,53 @@ class KnxTunnelConnection(asyncio.DatagramProtocol):
             sequence=self.tpci_seq_counts.get(target),
             key=key)
         LOGGER.trace_outgoing(tunnel_request)
-        auth = yield from self.send_data(tunnel_request.get_message(), target)
-        yield from self.tpci_send_ncd(target)
+        auth = await self.send_data(tunnel_request.get_message(), target)
+        await self.tpci_send_ncd(target)
         if isinstance(auth, KnxTunnellingRequest):
             return int.from_bytes(auth.cemi.data, 'big')
         else:
             return False
 
-    @asyncio.coroutine
-    def apci_group_value_write(self, target, value=0):
+    async def apci_group_value_write(self, target, value=0):
         tunnel_request = self.make_tunnel_request(target)
         tunnel_request.apci_group_value_write(value=value)
         LOGGER.trace_outgoing(tunnel_request)
-        value = yield from self.send_data(tunnel_request.get_message(), target)
-        if isinstance(value, KnxTunnellingRequest) and \
-                value.cemi.data:
-            return value.cemi.data[4:]
+        val = await self.send_data(tunnel_request.get_message(), target)
+        if isinstance(val, KnxTunnellingRequest) and val.cemi.data:
+            return val.cemi.data[4:]
         else:
             return False
 
-    @asyncio.coroutine
-    def apci_individual_address_read(self, target):
+    async def apci_individual_address_read(self, target):
         tunnel_request = self.make_tunnel_request(target)
         tunnel_request.apci_individual_address_read(
             sequence=self.tpci_seq_counts.get(target))
         LOGGER.trace_outgoing(tunnel_request)
-        value = yield from self.send_data(tunnel_request.get_message(), target)
-        yield from self.tpci_send_ncd(target)
-        if isinstance(value, KnxTunnellingRequest) and \
-                value.cemi.data:
+        value = await self.send_data(tunnel_request.get_message(), target)
+        await self.tpci_send_ncd(target)
+        if isinstance(value, KnxTunnellingRequest) and value.cemi.data:
             return value.cemi.data[4:]
         else:
             return False
 
-    @asyncio.coroutine
-    def apci_user_manufacturer_info_read(self, target):
+    async def apci_user_manufacturer_info_read(self, target):
         tunnel_request = self.make_tunnel_request(target)
         tunnel_request.apci_user_manufacturer_info_read(
             sequence=self.tpci_seq_counts.get(target))
         LOGGER.trace_outgoing(tunnel_request)
-        value = yield from self.send_data(tunnel_request.get_message(), target)
-        yield from self.tpci_send_ncd(target)
-        if isinstance(value, KnxTunnellingRequest) and \
-                value.cemi.data:
+        value = await self.send_data(tunnel_request.get_message(), target)
+        await self.tpci_send_ncd(target)
+        if isinstance(value, KnxTunnellingRequest) and value.cemi.data:
             return value.cemi.data[4:]
         else:
             return False
 
-    @asyncio.coroutine
-    def apci_restart(self, target):
+    async def apci_restart(self, target):
         tunnel_request = self.make_tunnel_request(target)
         tunnel_request.apci_restart(
             sequence=self.tpci_seq_counts.get(target))
         LOGGER.trace_outgoing(tunnel_request)
-        value = yield from self.send_data(tunnel_request.get_message(), target)
+        value = await self.send_data(tunnel_request.get_message(), target)
         if isinstance(value, KnxTunnellingRequest):
             return True
         else:

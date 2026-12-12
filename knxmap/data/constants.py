@@ -777,5 +777,4 @@ OBJECTS = {
     12: {'PID_AR_TYPE_REPORT': 51}}
 
 for k, v in OBJECTS.items():
-    OBJECTS[k] = collections.OrderedDict(
-        sorted(v.items(), key=lambda v: v[1]))
+    OBJECTS[k] = dict(sorted(v.items(), key=lambda item: item[1]))

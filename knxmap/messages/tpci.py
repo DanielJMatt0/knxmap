@@ -49,7 +49,7 @@ class Tpci(object):
         self.sequence |= ((data >> 3) & 1) << 1
         self.sequence |= ((data >> 4) & 1) << 2
         self.sequence |= ((data >> 5) & 1) << 3
-        if self.tpci_type is [2, 3]:
+        if self.tpci_type in [2, 3]:
             # Control data includes a status field
             self.status = 0
             self.status |= ((data >> 0) & 1) << 0
